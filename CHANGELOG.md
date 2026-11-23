@@ -8,6 +8,35 @@ Most recent at top.
 > Entries before v2.16 were tracked in conversation rather than in-repo;
 > `version.ts` referenced this file but it had never been created.
 
+## v2.19 -- 2026-11-22
+
+**HUD cleanup.** Four fixes from a 1920x1080 screenshot review.
+
+- **Newswire back in frame.** The headlines were an inline-flex box on the
+  baseline of a 20px `overflow: hidden` band, so the line strut pushed them
+  ~6px low and the bottom half was sliced off. The band is now a 24px flex
+  row that centres its content. Wordmark nudged up 4 units to keep clear.
+- **Subagent constellation decluttered.** Eleven nodes ~30 units apart could
+  not each carry a full name plus a status caption. Each node now shows a
+  unique 3-letter tag only (`agentTags()`), and one readout line under the
+  arc reports what matters: `MAILBOX > search` while a tool runs, the failing
+  agent on error, otherwise `11 AGENTS - ALL READY` / `9/11 READY - ...`.
+  Full name, transport, session call count and tool list are on hover.
+  Constellation text also gets a real monospace fallback stack (it was
+  rendering serif).
+- **Spotify docked onto SCHEDULE.** No longer a box floating over the lens
+  rings: it is a 34px now-playing strip attached to the top of the Schedule
+  panel (art, track / artist, working play-pause, progress hairline on the
+  seam). Clicking the strip opens transport / devices / queue as a popover
+  below it, so nothing reflows.
+- **Cockpit toggle.** `COCKPIT` chip in the top-right corner swaps the window
+  to the cockpit (mounted in a full-window frame over the HUD, which stays
+  connected underneath). The cockpit header gains `HUD` (back) and, when
+  embedded, `POP OUT` (move it to its own window for a second screen).
+  Opened directly at `/cockpit.html`, `HUD` navigates to `index.html`.
+
+New: `panels/CockpitToggle.tsx`.
+
 ## v2.18 -- 2026-10-19
 
 **Subagent constellation.**

@@ -66,6 +66,14 @@ pre, code { font-family: var(--mono); }
 .ck-kpi.is-hot .ck-kpi-v { color: var(--amber); }
 .ck-clock { font-size: 15px; color: var(--cyan); display: flex; gap: 10px; align-items: center; font-variant-numeric: tabular-nums; }
 .ck-link { font-size: 10px; color: var(--dim); letter-spacing: 0.15em; }
+.ck-nav {
+  font: 10px var(--mono); letter-spacing: 0.18em; color: var(--dim);
+  background: none; border: 1px solid var(--line); border-radius: 3px;
+  padding: 4px 9px; cursor: pointer;
+}
+.ck-nav:hover { color: var(--text); border-color: var(--cyan); }
+.ck-nav:focus-visible { outline: 1px solid var(--cyan); outline-offset: 1px; }
+.ck-nav-hud { color: var(--cyan); border-color: rgba(77, 208, 225, 0.45); }
 
 .ck-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; background: var(--dim); flex: none; }
 .ck-dot-live, .ck-dot-loaded { background: var(--green); box-shadow: 0 0 8px var(--green); }

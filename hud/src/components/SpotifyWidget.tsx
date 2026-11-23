@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { MouseEvent as ReactMouseEvent } from "react";
 
 interface SpotifyData {
   is_playing: boolean;
@@ -72,131 +73,144 @@ function formatMs(ms: number): string {
   return `${min}:${sec.toString().padStart(2, "0")}`;
 }
 
+/** The .jhud root fires the shutter animation on any click that reaches it. */
+const quiet = (fn: () => void) => (e: ReactMouseEvent) => {
+  e.stopPropagation();
+  fn();
+};
+
+/**
+ * SpotifyWidget (v2.19) -- now-playing strip + popover player.
+ *
+ * The strip is always one row: art, track / artist, a working play-pause
+ * button, and a hairline progress bar along its bottom edge. It is shaped to
+ * dock on top of the SCHEDULE panel (square bottom corners, no bottom
+ * border). Clicking the strip opens the full player -- transport, devices,
+ * queue -- as a popover hanging below it, so the strip itself never grows.
+ */
 export function SpotifyWidget({ data }: SpotifyWidgetProps) {
-  const [collapsed, setCollapsed] = useState(true);
-  const [showDevices, setShowDevices] = useState(false);
+  const [open, setOpen] = useState(false);
   const [devices, setDevices] = useState<SpotifyDevice[]>([]);
   const [queue, setQueue] = useState<QueueItem[]>([]);
 
   const hasTrack = !!data?.track;
+  const playing = !!data?.is_playing;
   const progress =
     data?.duration_ms && data.duration_ms > 0
       ? Math.min(100, ((data.progress_ms ?? 0) / data.duration_ms) * 100)
       : 0;
 
   useEffect(() => {
-    if (collapsed) return;
+    if (!open) return;
     fetchDevices().then(setDevices);
     fetchQueue().then(setQueue);
-  }, [collapsed]);
+  }, [open]);
 
   const handleDeviceClick = async (deviceId: string) => {
     await transferDevice(deviceId);
     setDevices(await fetchDevices());
   };
 
-  if (collapsed) {
-    return (
+  return (
+    <div className="relative w-full font-mono">
+      {/* ── strip ── */}
       <div
-        onClick={() => setCollapsed(false)}
-        className="bg-black/30 backdrop-blur-sm border border-cyan-500/20 rounded-sm px-3 py-2 flex items-center gap-2 cursor-pointer w-[220px]"
+        onClick={quiet(() => setOpen((v) => !v))}
+        title={open ? "Close player" : "Open player"}
+        className="relative bg-black/30 backdrop-blur-sm border border-b-0 border-cyan-500/20
+                   rounded-t-sm pl-2 pr-1 h-[34px] flex items-center gap-2 cursor-pointer
+                   hover:bg-cyan-500/5 transition-colors"
       >
         {hasTrack && data?.album_art ? (
           <img
             src={data.album_art}
             alt=""
-            className="w-6 h-6 rounded-sm object-cover flex-shrink-0"
+            className="w-[22px] h-[22px] rounded-sm object-cover flex-shrink-0"
           />
         ) : (
-          <div className="w-6 h-6 rounded-sm bg-cyan-500/10 flex-shrink-0" />
+          <div className="w-[22px] h-[22px] rounded-sm bg-cyan-500/10 flex-shrink-0
+                          flex items-center justify-center text-cyan-600 text-[11px]">
+            ♪
+          </div>
         )}
-        <div className="text-cyan-400 text-[10px] font-mono tracking-[0.15em] truncate flex-1">
-          {hasTrack ? data!.track : "SPOTIFY"}
+        <div className="min-w-0 flex-1 leading-tight">
+          {hasTrack ? (
+            <>
+              <div className="text-cyan-200 text-[10px] truncate">{data!.track}</div>
+              <div className="text-cyan-600 text-[9px] truncate">{data!.artist}</div>
+            </>
+          ) : (
+            <div className="text-cyan-600 text-[10px] tracking-[0.2em]">NOTHING PLAYING</div>
+          )}
         </div>
-        <div className="text-cyan-600 text-xs font-mono flex-shrink-0">
-          {data?.is_playing ? "▶" : "⏸"}
-        </div>
+        <button
+          type="button"
+          onClick={quiet(() => callTransport(playing ? "pause" : "play"))}
+          aria-label={playing ? "Pause" : "Play"}
+          className="w-[24px] h-[24px] flex-shrink-0 flex items-center justify-center rounded-sm
+                     text-cyan-400 hover:text-cyan-100 hover:bg-cyan-500/15 text-[11px]"
+        >
+          {playing ? "⏸" : "▶"}
+        </button>
+        {/* progress hairline along the seam with SCHEDULE */}
+        {hasTrack && (
+          <div className="absolute left-0 right-0 bottom-0 h-px bg-cyan-900/40">
+            <div className="h-full bg-cyan-400/70" style={{ width: `${progress}%` }} />
+          </div>
+        )}
       </div>
-    );
-  }
 
-  return (
-    <div className="bg-black/30 backdrop-blur-sm border border-cyan-500/20 rounded-sm w-[220px]">
-      <div
-        onClick={() => setCollapsed(true)}
-        className="px-4 py-2 border-b border-cyan-500/20 flex items-center justify-between cursor-pointer"
-      >
-        <div className="text-cyan-400 text-xs font-mono tracking-[0.2em]">
-          SPOTIFY
-        </div>
-        <div className="text-cyan-700 text-[10px] font-mono">▼</div>
-      </div>
-
-      <div className="p-4 font-mono max-h-[320px] overflow-y-auto">
-        {!hasTrack ? (
-          <div className="text-cyan-800 italic text-xs">Nothing playing</div>
-        ) : (
-          <>
-            <div className="flex gap-3">
-              {data?.album_art && (
-                <img
-                  src={data.album_art}
-                  alt=""
-                  className="w-14 h-14 rounded-sm object-cover flex-shrink-0"
-                />
-              )}
-              <div className="min-w-0 flex-1">
-                <div className="text-cyan-200 text-xs leading-tight truncate">
-                  {data!.track}
-                </div>
-                <div className="text-cyan-600 text-[10px] truncate">
-                  {data!.artist}
-                </div>
-                <div className="text-cyan-800 text-[10px] truncate">
-                  {data!.device}
-                </div>
+      {/* ── popover player ── */}
+      {open && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="absolute left-0 top-full w-full z-30 bg-[#001018]/95 backdrop-blur-sm
+                     border border-cyan-500/30 rounded-b-sm shadow-[0_0_24px_rgba(0,0,0,0.6)]
+                     p-3 max-h-[250px] overflow-y-auto"
+        >
+          {hasTrack && (
+            <>
+              <div className="flex justify-between text-[9px] text-cyan-700">
+                <span>{formatMs(data?.progress_ms ?? 0)}</span>
+                <span className="truncate px-2 text-cyan-800">{data?.device}</span>
+                <span>{formatMs(data?.duration_ms ?? 0)}</span>
               </div>
-            </div>
+              <div className="flex justify-center items-center gap-5 mt-2">
+                <button
+                  type="button"
+                  aria-label="Previous"
+                  onClick={() => callTransport("previous")}
+                  className="text-cyan-400 hover:text-cyan-200 text-sm"
+                >
+                  ⏮
+                </button>
+                <button
+                  type="button"
+                  aria-label={playing ? "Pause" : "Play"}
+                  onClick={() => callTransport(playing ? "pause" : "play")}
+                  className="text-cyan-400 hover:text-cyan-200 text-lg"
+                >
+                  {playing ? "⏸" : "▶"}
+                </button>
+                <button
+                  type="button"
+                  aria-label="Next"
+                  onClick={() => callTransport("next")}
+                  className="text-cyan-400 hover:text-cyan-200 text-sm"
+                >
+                  ⏭
+                </button>
+              </div>
+            </>
+          )}
 
-            <div className="mt-3 h-[2px] bg-cyan-900/40 rounded-full overflow-hidden">
-              <div
-                className="h-full bg-cyan-500/60"
-                style={{ width: `${progress}%` }}
-              />
-            </div>
-            <div className="flex justify-between text-[9px] text-cyan-700 mt-1">
-              <span>{formatMs(data?.progress_ms ?? 0)}</span>
-              <span>{formatMs(data?.duration_ms ?? 0)}</span>
-            </div>
-
-            <div className="flex justify-center items-center gap-4 mt-3">
-              <button
-                onClick={() => callTransport("previous")}
-                className="text-cyan-400 hover:text-cyan-200 text-sm"
-              >
-                ⏮
-              </button>
-              <button
-                onClick={() => callTransport(data?.is_playing ? "pause" : "play")}
-                className="text-cyan-400 hover:text-cyan-200 text-lg"
-              >
-                {data?.is_playing ? "⏸" : "▶"}
-              </button>
-              <button
-                onClick={() => callTransport("next")}
-                className="text-cyan-400 hover:text-cyan-200 text-sm"
-              >
-                ⏭
-              </button>
-            </div>
-          </>
-        )}
-
-        <div className="mt-3 pt-2 border-t border-cyan-500/10 text-cyan-700 text-[9px] tracking-[0.1em]">
-          DEVICES
-        </div>
-
-        {(
+          <div
+            className={`text-cyan-700 text-[9px] tracking-[0.1em] ${
+              hasTrack ? "mt-3 pt-2 border-t border-cyan-500/10" : ""
+            }`}
+          >
+            DEVICES
+          </div>
           <div className="mt-1 space-y-1">
             {devices.length === 0 ? (
               <div className="text-cyan-800 italic text-[10px]">No devices found</div>
@@ -217,33 +231,31 @@ export function SpotifyWidget({ data }: SpotifyWidgetProps) {
               ))
             )}
           </div>
-        )}
 
-        {hasTrack && queue.length > 0 && (
-          <div className="mt-3 pt-2 border-t border-cyan-500/10">
-            <div className="text-cyan-700 text-[9px] tracking-[0.1em] mb-1">
-              UP NEXT
-            </div>
-            <div className="space-y-1 max-h-[120px] overflow-y-auto">
-              {queue.slice(0, 5).map((item, i) => (
-                <div key={i} className="flex items-center gap-2 text-[10px]">
-                  {item.album_art && (
-                    <img
-                      src={item.album_art}
-                      alt=""
-                      className="w-4 h-4 rounded-sm object-cover flex-shrink-0"
-                    />
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <div className="text-cyan-400 truncate">{item.track}</div>
-                    <div className="text-cyan-700 truncate">{item.artist}</div>
+          {hasTrack && queue.length > 0 && (
+            <div className="mt-3 pt-2 border-t border-cyan-500/10">
+              <div className="text-cyan-700 text-[9px] tracking-[0.1em] mb-1">UP NEXT</div>
+              <div className="space-y-1">
+                {queue.slice(0, 5).map((item, i) => (
+                  <div key={i} className="flex items-center gap-2 text-[10px]">
+                    {item.album_art && (
+                      <img
+                        src={item.album_art}
+                        alt=""
+                        className="w-4 h-4 rounded-sm object-cover flex-shrink-0"
+                      />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="text-cyan-400 truncate">{item.track}</div>
+                      <div className="text-cyan-700 truncate">{item.artist}</div>
+                    </div>
                   </div>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

@@ -124,6 +124,30 @@ function StatusPill({ status }: { status: string }) {
 
 // ─── header ──────────────────────────────────────────────────
 
+// True when the HUD's cockpit toggle mounted this page in its overlay frame.
+const EMBEDDED = (() => {
+  try {
+    return window.parent !== window && new URLSearchParams(window.location.search).has("embedded");
+  } catch {
+    return false;
+  }
+})();
+
+const closeEmbedded = () =>
+  window.parent.postMessage({ type: "jarvis:cockpit-close" }, window.location.origin);
+
+/** Back to the HUD: closes the overlay when embedded, navigates otherwise. */
+function toHud() {
+  if (EMBEDDED) closeEmbedded();
+  else window.location.assign("index.html");
+}
+
+/** Move the cockpit to its own window (second screen) and free the HUD. */
+function popOut() {
+  window.open("cockpit.html", "jarvis-cockpit");
+  closeEmbedded();
+}
+
 function Header({
   feed,
   link,
@@ -186,6 +210,14 @@ function Header({
           second: "2-digit",
         })}
         <span className="ck-link">{link === "live" ? "LIVE" : link.toUpperCase()}</span>
+        {EMBEDDED && (
+          <button className="ck-nav" onClick={popOut} title="Open the cockpit in its own window and return this one to the HUD">
+            POP OUT ↗
+          </button>
+        )}
+        <button className="ck-nav ck-nav-hud" onClick={toHud} title="Back to the HUD">
+          ◂ HUD
+        </button>
       </div>
     </header>
   );

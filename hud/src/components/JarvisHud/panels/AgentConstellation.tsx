@@ -11,14 +11,23 @@ import type { AgentActivity, AgentLiveState } from '../hooks/useAgentActivity';
  * key, disabled, crashed on start).
  *
  * Stage geometry (SVG units, viewBox -700..700 × -394..394): the lens
- * reaches r≈215; the arc sits at r=272 so nodes land between the Spotify
- * panel (left, ends x≈-142) and the Chat panel (right, starts x≈+180), and
- * above the wordmark at y=345.
+ * reaches r≈215; the arc sits at r=272 so nodes stay left of the Chat panel
+ * (starts x≈+180) and above the wordmark at y=345.
+ *
+ * v2.19 declutter: with 11 agents the nodes sit ~30 units apart, and a full
+ * name plus a status caption under every node (up to ~75 units wide each)
+ * smeared into one unreadable band. Now each node carries only a 3-letter
+ * tag, and a single readout line under the arc says what matters: which
+ * agent is running what, what just failed, or the roster count when quiet.
+ * Full name, transport, call count and tool list stay on hover.
  */
 
 const HUB_R = 222;      // where spokes leave the lens
 const ARC_R = 272;      // node ring
-const NODE_R = 10;
+const NODE_R = 8;
+// Bare `ui-monospace` has no fallback in an SVG attribute and resolves to a
+// serif face on Windows/Linux; give it the same stack the stage CSS uses.
+const MONO = "ui-monospace, 'SF Mono', Menlo, Consolas, monospace";
 const MAX_SPREAD = 64;  // degrees across the whole arc
 const MAX_STEP = 16;    // degrees between neighbours
 
@@ -40,18 +49,57 @@ function arcPath(fromDeg: number, toDeg: number, r: number): string {
   return `M ${x1.toFixed(1)} ${y1.toFixed(1)} A ${r} ${r} 0 0 1 ${x2.toFixed(1)} ${y2.toFixed(1)}`;
 }
 
-function statusCaption(a: AgentActivity): string {
-  if (a.state === 'offline') {
-    const r = a.info.reason ?? '';
-    if (a.info.status === 'disabled') return 'PARKED';
-    if (/missing env/i.test(r)) return 'NO KEY';
-    if (a.info.status === 'failed') return 'FAILED';
-    return 'OFFLINE';
+function offlineReason(a: AgentActivity): string {
+  const r = a.info.reason ?? '';
+  if (a.info.status === 'disabled') return 'PARKED';
+  if (/missing env/i.test(r)) return 'NO KEY';
+  if (a.info.status === 'failed') return 'FAILED';
+  return 'OFFLINE';
+}
+
+/** Unique 3-letter tag per agent: first three letters, falling back to
+ *  first-two-plus-last, then first-two-plus-digit, when names collide
+ *  (`barelyswing` / `barelyday` → BAR / BAY). */
+export function agentTags(names: string[]): string[] {
+  const used = new Set<string>();
+  return names.map((raw) => {
+    const n = raw.replace(/[^a-z0-9]/gi, '').toUpperCase() || '?';
+    const candidates = [n.slice(0, 3), n.slice(0, 2) + n.slice(-1)];
+    for (let d = 2; d <= 9; d++) candidates.push(n.slice(0, 2) + d);
+    const tag = candidates.find((c) => !used.has(c)) ?? n.slice(0, 3);
+    used.add(tag);
+    return tag;
+  });
+}
+
+const clip = (s: string, max: number) => (s.length > max ? s.slice(0, max - 1) + '…' : s);
+
+/** The one line of text under the arc. Priority: running > failed > roster. */
+function readout(agents: AgentActivity[]): { text: string; tone: AgentLiveState } {
+  const active = agents.filter((a) => a.state === 'active');
+  if (active.length) {
+    const first = active[0];
+    const more = active.length > 1 ? `  +${active.length - 1}` : '';
+    return {
+      text: `${first.info.name.toUpperCase()} ▸ ${clip(first.currentTool ?? 'working', 26)}${more}`,
+      tone: 'active',
+    };
   }
-  if (a.currentTool) return a.currentTool;
-  if (a.errors && a.state === 'error') return 'ERROR';
-  if (a.calls) return `${a.calls} CALL${a.calls === 1 ? '' : 'S'}`;
-  return 'READY';
+  const failed = agents.filter((a) => a.state === 'error');
+  if (failed.length) {
+    return {
+      text: `${failed.map((a) => a.info.name.toUpperCase()).join(' · ')} ▸ ERROR`,
+      tone: 'error',
+    };
+  }
+  const off = agents.filter((a) => a.state === 'offline');
+  const ready = agents.length - off.length;
+  if (!off.length) return { text: `${agents.length} AGENTS · ALL READY`, tone: 'idle' };
+  const who =
+    off.length <= 2
+      ? off.map((a) => `${a.info.name.toUpperCase()} ${offlineReason(a)}`).join(' · ')
+      : `${off.length} OFFLINE`;
+  return { text: `${ready}/${agents.length} READY · ${who}`, tone: 'idle' };
 }
 
 export function AgentConstellation({ agents }: { agents: AgentActivity[] }) {
@@ -62,6 +110,8 @@ export function AgentConstellation({ agents }: { agents: AgentActivity[] }) {
   const spread = step * (n - 1);
   const start = 90 - spread / 2;
   const anyActive = agents.some((a) => a.state === 'active');
+  const tags = agentTags(agents.map((a) => a.info.name));
+  const line = readout(agents);
 
   return (
     <g className="jhud-agents" data-active={anyActive ? '1' : '0'}>
@@ -89,11 +139,16 @@ export function AgentConstellation({ agents }: { agents: AgentActivity[] }) {
         const [nx, ny] = polar(deg, ARC_R - NODE_R - 2);
         const [cx, cy] = polar(deg, ARC_R);
         const c = COLORS[a.state];
-        const caption = statusCaption(a);
+        const lit = a.state === 'active' || a.state === 'error';
         const titleLines = [
           `${a.info.name} — ${a.info.transport} — ${a.info.status}` +
             (a.info.reason ? ` (${a.info.reason})` : ''),
           a.info.description,
+          a.state === 'offline'
+            ? offlineReason(a)
+            : `${a.calls} call${a.calls === 1 ? '' : 's'} this session` +
+              (a.errors ? `, ${a.errors} failed` : '') +
+              (a.lastTool ? ` — last: ${a.lastTool}` : ''),
           a.info.tools.length ? `tools: ${a.info.tools.join(', ')}` : 'no tools registered',
         ];
 
@@ -151,34 +206,40 @@ export function AgentConstellation({ agents }: { agents: AgentActivity[] }) {
                   strokeWidth="0.6" strokeDasharray="1.5 3" opacity={0.7} />
               )}
 
-              {/* labels */}
-              <text
-                y={NODE_R + 14}
-                textAnchor="middle"
-                fontSize={8.5}
-                fill={c.text}
-                fontFamily="ui-monospace"
-                letterSpacing={1.6}
-                style={{ textTransform: 'uppercase' }}
-              >
-                {a.info.name.toUpperCase()}
-              </text>
+              {/* tag — the only per-node text; full detail is on hover */}
               <text
                 className="jhud-agent-caption"
-                y={NODE_R + 25}
+                y={NODE_R + 12}
                 textAnchor="middle"
-                fontSize={7}
-                fill={a.state === 'active' ? '#00e5ff' : c.text}
-                fontFamily="ui-monospace"
+                fontSize={7.5}
+                fill={c.text}
+                fontFamily={MONO}
+                fontWeight={lit ? 600 : 400}
                 letterSpacing={1}
-                opacity={a.state === 'offline' ? 0.7 : 0.85}
+                opacity={a.state === 'offline' ? 0.6 : lit ? 1 : 0.7}
               >
-                {caption.length > 16 ? caption.slice(0, 15) + '…' : caption}
+                {tags[i]}
               </text>
+              {/* generous invisible hit area so the hover tooltip is easy to land */}
+              <circle r={NODE_R + 5} fill="transparent" />
             </g>
           </g>
         );
       })}
+
+      {/* single status readout under the arc */}
+      <text
+        className="jhud-agent-readout"
+        y={ARC_R + 42}
+        textAnchor="middle"
+        fontSize={9}
+        fill={COLORS[line.tone].text}
+        fontFamily={MONO}
+        letterSpacing={2.2}
+        opacity={line.tone === 'idle' ? 0.6 : 1}
+      >
+        {line.text}
+      </text>
     </g>
   );
 }

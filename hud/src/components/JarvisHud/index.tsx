@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useShutter } from './hooks/useShutter';
 import { useViewportScale } from './hooks/useViewportScale';
 import { useLensState } from './hooks/useLensState';
@@ -21,6 +21,7 @@ import { MuseReview } from './panels/MuseReview';
 import { CPURamRings } from './panels/CPURamRings';
 import { DiskEnergy } from './panels/DiskEnergy';
 import { AgentConstellation } from './panels/AgentConstellation';
+import { CockpitToggle } from './panels/CockpitToggle';
 import { Scanline } from './effects/Scanline';
 import { Vignette } from './effects/Vignette';
 import { Flash } from './effects/Flash';
@@ -44,6 +45,24 @@ export function JarvisHud() {
   const museReview = j.widgets.muse_review;
   const [museReviewContext, setMuseReviewContext] =
     useState<MuseReviewContext | null>(null);
+
+  // Cockpit toggle (v2.19): the cockpit page is mounted in a full-window
+  // iframe over the HUD, so the HUD (and its socket) stays alive underneath
+  // and flipping back is instant. The frame only exists while it is open.
+  const [cockpitOpen, setCockpitOpen] = useState(false);
+  const cockpitFrame = useRef<HTMLIFrameElement>(null);
+  const toggleCockpit = useCallback(() => setCockpitOpen((v) => !v), []);
+
+  useEffect(() => {
+    if (!cockpitOpen) return;
+    // The embedded cockpit's HUD / pop-out buttons ask us to close it.
+    const onMessage = (e: MessageEvent) => {
+      if (e.source !== cockpitFrame.current?.contentWindow) return;
+      if (e.data?.type === 'jarvis:cockpit-close') setCockpitOpen(false);
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [cockpitOpen]);
 
   useEffect(() => {
     setMuseReviewContext((current) => {
@@ -96,6 +115,7 @@ export function JarvisHud() {
 
         {/* HTML OVERLAY PANELS */}
         <DateTicker />
+        <CockpitToggle open={cockpitOpen} onToggle={toggleCockpit} />
         <StocksTicker items={j.widgets.stocks} />
         {/* Weather bar — centered under the ticker, above the iris (v2.14) */}
         <div className="absolute left-1/2 top-[68px] -translate-x-1/2
@@ -140,6 +160,15 @@ export function JarvisHud() {
         <Vignette />
         <Flash />
       </div>
+
+      {cockpitOpen && (
+        <iframe
+          ref={cockpitFrame}
+          className="jhud-cockpit-frame"
+          src="cockpit.html?embedded=1"
+          title="JARVIS Cockpit"
+        />
+      )}
     </div>
   );
 }

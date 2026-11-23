@@ -8,6 +8,11 @@ Open it at `http://100.113.110.44:8765/cockpit.html` (or
 `http://guildenstern:8765/cockpit.html` over MagicDNS). It is served by the
 same FastAPI static mount as the HUD, so there is nothing extra to deploy.
 
+From the HUD itself, the `COCKPIT` chip in the top-right corner swaps the
+window to the cockpit in place (v2.19). `HUD` in the cockpit header swaps
+back; `POP OUT` moves the cockpit to its own window and returns the first
+one to the HUD.
+
 To open it as a native window on the second monitor from Rosencrantz:
 
     cd C:\bSmash-dev\jarvis-v2\hud && npm run electron:cockpit

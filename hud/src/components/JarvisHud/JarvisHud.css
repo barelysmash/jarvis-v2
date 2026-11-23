@@ -229,7 +229,8 @@
 
 .jhud .jhud-agent-ring,
 .jhud .jhud-agent-spoke,
-.jhud .jhud-agent-caption {
+.jhud .jhud-agent-caption,
+.jhud .jhud-agent-readout {
   transition: stroke 0.25s ease, fill 0.25s ease, opacity 0.25s ease;
 }
 
@@ -237,4 +238,23 @@
   .jhud .jhud-agent-spoke,
   .jhud .jhud-agent-halo,
   .jhud .jhud-agent-ring { animation: none; }
+}
+
+
+/* ── Cockpit toggle (v2.19) ──────────────────────────────────────
+   Full-window frame holding cockpit.html, mounted above the HUD stage
+   only while the toggle is on. */
+.jhud-cockpit-frame {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  border: 0;
+  z-index: 50;
+  background: #02080c;
+  animation: jhud-cockpit-in 160ms ease-out;
+}
+@keyframes jhud-cockpit-in { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .jhud-cockpit-frame { animation: none; }
 }

@@ -10,7 +10,7 @@ interface ScheduleWidgetProps {
 
 export function ScheduleWidget({ events }: ScheduleWidgetProps) {
   return (
-    <div className="bg-black/30 backdrop-blur-sm border border-cyan-500/20 rounded-sm">
+    <div className="bg-black/30 backdrop-blur-sm border border-cyan-500/20 rounded-b-sm">
       <div className="px-4 py-2 border-b border-cyan-500/20">
         <div className="text-cyan-400 text-xs font-mono tracking-[0.2em]">
           SCHEDULE
