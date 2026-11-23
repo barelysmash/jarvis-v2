@@ -8,6 +8,20 @@ Most recent at top.
 > Entries before v2.16 were tracked in conversation rather than in-repo;
 > `version.ts` referenced this file but it had never been created.
 
+## v2.20 -- 2026-11-23
+
+**Type on a fixed base; Schedule fits.**
+
+- `html { font-size: 16px }` in `styles.css`. Tailwind's `text-xs` /
+  `text-sm` and spacing are rem units, so with the browser font size set to
+  Large (20px) on Rosencrantz the Schedule, Tool Activity and Conversation
+  panels rendered 25% bigger than the px-sized rest of the stage, and
+  Schedule overflowed its box.
+- Conversation is exempt by request: message bodies and the input field are
+  pinned at 17.5px, the size they had on screen before.
+- Schedule locations are one line -- the venue name (text before the first
+  comma), full address on hover -- so events are not cut mid-entry.
+
 ## v2.19 -- 2026-11-22
 
 **HUD cleanup.** Four fixes from a 1920x1080 screenshot review.

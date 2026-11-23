@@ -4,6 +4,15 @@
 @tailwind components;
 @tailwind utilities;
 
+/* v2.20: pin the rem base. Tailwind's text-xs/text-sm and spacing are rem
+   units, so a browser "Large" font setting (20px) inflated every rem-sized
+   panel by 25% while the px-sized rest of the stage stayed put -- SCHEDULE
+   overflowed its box. The stage is a fixed 1180x664 design scaled as a
+   whole, so its type must not track the browser default. */
+html {
+  font-size: 16px;
+}
+
 body {
   font-family: "Inter", sans-serif;
   background: #000;

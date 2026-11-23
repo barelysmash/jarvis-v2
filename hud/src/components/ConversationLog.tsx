@@ -40,7 +40,10 @@ export function ConversationLog({ messages }: { messages: Message[] }) {
                 {msg.role === "user" ? "USER" : "JARVIS"} · {msg.timestamp}
               </div>
               <div
-                className={`inline-block max-w-[90%] px-3 py-2 text-sm leading-relaxed ${
+                // 17.5px on purpose: conversation is the one thing read at
+                // length, so it keeps the larger size (v2.20) while the rest
+                // of the HUD sits on the 16px base.
+                className={`inline-block max-w-[90%] px-3 py-2 text-[17.5px] leading-relaxed ${
                   msg.role === "user"
                     ? "bg-cyan-500/10 text-cyan-100 border-l-2 border-cyan-400"
                     : "bg-amber-500/5 text-amber-100 border-l-2 border-amber-400"

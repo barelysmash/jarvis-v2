@@ -26,7 +26,11 @@ export function ScheduleWidget({ events }: ScheduleWidgetProps) {
                 <div className="text-cyan-200 leading-tight">{e.title}</div>
                 <div className="text-cyan-700 text-[10px]">{e.human_time}</div>
                 {e.location && (
-                  <div className="text-cyan-800 text-[10px]">📍 {e.location}</div>
+                  // One line: the venue name (text before the first comma).
+                  // The full address is on hover.
+                  <div className="text-cyan-800 text-[10px] truncate" title={e.location}>
+                    📍 {e.location.split(",")[0].trim()}
+                  </div>
                 )}
               </li>
             ))}

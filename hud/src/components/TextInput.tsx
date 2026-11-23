@@ -82,7 +82,7 @@ export function TextInput({
           placeholder={busy ? "JARVIS is thinking..." : "Speak to JARVIS..."}
           autoFocus
           className="flex-1 bg-transparent text-cyan-100 placeholder-cyan-700 
-                     font-mono text-sm outline-none border-b border-cyan-500/20 
+                     font-mono text-[17.5px] outline-none border-b border-cyan-500/20 
                      focus:border-cyan-400 transition-colors py-1
                      disabled:opacity-50"
         />
