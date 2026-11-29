@@ -8,13 +8,8 @@ sys.path.insert(
     0, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 )
 
-try:
-    from dotenv import load_dotenv
-except ImportError:
-    def load_dotenv(*args, **kwargs):
-        pass
-
 from orchestrator.brain import JarvisBrain
+from orchestrator.dotenv_shim import load_dotenv
 from orchestrator.memory.store import MemoryStore
 from orchestrator.tools import ToolRegistry
 from workflows.morning_briefing.briefing import MorningBriefingWorkflow
