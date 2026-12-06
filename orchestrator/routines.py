@@ -461,6 +461,17 @@ def data_dir() -> Path:
     return Path(os.environ.get("JARVIS_DATA_DIR", "data"))
 
 
+def routines_root() -> Path:
+    """``$JARVIS_DATA_DIR/routines/`` — the parent of every routine state dir.
+
+    Unlike :func:`routine_state_dir` this creates nothing, so a reader
+    walking the tree cannot conjure a directory for a routine that has
+    never run.
+    """
+
+    return data_dir() / "routines"
+
+
 def routine_state_dir(name: str) -> Path:
     """Where a routine keeps its runs and any state it carries between them.
 
@@ -468,7 +479,7 @@ def routine_state_dir(name: str) -> Path:
     so deploys and rollbacks never touch it.
     """
 
-    path = data_dir() / "routines" / name
+    path = routines_root() / name
     path.mkdir(parents=True, exist_ok=True)
     return path
 
