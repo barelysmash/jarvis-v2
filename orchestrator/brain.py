@@ -5,7 +5,7 @@ import re
 import json
 import time
 import uuid
-from typing import Any, Optional
+from typing import Any, Optional, cast
 
 import anthropic
 
@@ -139,7 +139,7 @@ class JarvisBrain:
                     max_tokens=2048,
                     system=system_prompt,
                     tools=self.tools.get_schemas(),
-                    messages=self.conversation,
+                    messages=cast(Any, self.conversation),
                 )
             except Exception as exc:
                 logger.exception("Brain API call failed")
@@ -168,8 +168,9 @@ class JarvisBrain:
 
             if response.stop_reason == "tool_use":
                 tool_results = []
-                for block in response.content:
-                    if getattr(block, "type", None) == "tool_use":
+                for raw_block in response.content:
+                    if getattr(raw_block, "type", None) == "tool_use":
+                        block = cast(Any, raw_block)
                         logger.info("Tool call: %s(%s)", block.name, block.input)
                         self._emit_tool_event(
                             block.name, block.input, "running", call_id=getattr(block, "id", None)
@@ -430,7 +431,7 @@ class JarvisBrain:
                     }
                 ],
             )
-            text = extraction.content[0].text if extraction.content else "[]"
+            text = cast(Any, extraction.content[0]).text if extraction.content else "[]"
             match = re.search(r"\[.*\]", text, re.DOTALL)
             if match:
                 facts = json.loads(match.group())
