@@ -1,17 +1,42 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { SwingTreemap } from './SwingTreemap';
+import type { SwingTile } from './SwingTreemap';
 
-interface Tile {
-  t: string;
+interface HeatmapData {
+  tiles?: SwingTile[];
+}
+
+const PERIODS = ['LIVE', '1D', '5D', '1M', '3M', 'YTD'] as const;
+type Period = typeof PERIODS[number];
+type HistoricalPeriod = Lowercase<Exclude<Period, 'LIVE'>>;
+
+interface HistoricalSymbol {
+  ticker: string;
   tier: string;
   sector: string;
-  pct: number;
-  cap: number;
-  capSrc: string;
+  price: number | null;
+  cap: number | null;
+  cap_source: string;
+  enabled: boolean;
+  history_ready: boolean;
+  returns: Record<HistoricalPeriod, number | null>;
+  quality_flags: string[];
+  cap_quality_flags: string[];
 }
-interface HeatmapData {
-  tiles?: Tile[];
+
+interface HistoricalData {
+  schema_version: number;
+  as_of: string | null;
+  generated_at: string;
+  count: number;
+  coverage: Record<HistoricalPeriod, number>;
+  cap_cache_flags: string[];
+  symbols: HistoricalSymbol[];
 }
+
+const API_BASE = (
+  (import.meta as any).env?.VITE_API_BASE || window.location.origin
+).replace(/\/$/, '');
 
 const MAP_W = 1100;
 const MAP_H = 560;
@@ -21,10 +46,89 @@ const MAP_H = 560;
  *  Plotly treemap overlay grouped by tier and sector. Live-data only. */
 export function Heatmap({ data }: { data?: HeatmapData }) {
   const [open, setOpen] = useState(false);
-  const tiles = data?.tiles;
+  const [period, setPeriod] = useState<Period>('LIVE');
+  const [history, setHistory] = useState<HistoricalData | null>(null);
+  const [historyError, setHistoryError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (!open || period === 'LIVE') return;
+
+    const controller = new AbortController();
+    let active = true;
+
+    async function loadHistory() {
+      setLoading(true);
+      setHistoryError('');
+
+      try {
+        const response = await fetch(
+          `${API_BASE}/api/market/heatmap`,
+          { signal: controller.signal, cache: 'no-store' },
+        );
+
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+
+        const payload: HistoricalData = await response.json();
+
+        if (
+          payload.schema_version !== 2
+          || !Array.isArray(payload.symbols)
+        ) {
+          throw new Error('Invalid historical feed');
+        }
+
+        if (active) setHistory(payload);
+      } catch (error) {
+        if (active) setHistoryError(String(error));
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+
+    void loadHistory();
+    const timer = window.setInterval(loadHistory, 60000);
+
+    return () => {
+      active = false;
+      controller.abort();
+      window.clearInterval(timer);
+    };
+  }, [open, period === 'LIVE']);
+
+  const tiles = useMemo(() => {
+    if (period === 'LIVE') return data?.tiles;
+
+    const key = period.toLowerCase() as HistoricalPeriod;
+
+    return history?.symbols.map((row): SwingTile => ({
+      t: row.ticker,
+      tier: row.tier,
+      sector: row.sector,
+      pct: row.returns[key],
+      cap: row.cap ?? 0,
+      capSrc: row.cap_source,
+      price: row.price ?? undefined,
+      enabled: row.enabled,
+      historyReady: row.history_ready,
+      qualityFlags: [
+        ...row.quality_flags,
+        ...row.cap_quality_flags,
+      ],
+    }));
+  }, [period, data?.tiles, history]);
+
+  const unavailable = (tiles ?? []).filter(
+    (tile) => !Number.isFinite(tile.cap) || tile.cap <= 0,
+  );
 
   const movers = tiles
-    ? [...tiles].sort((a, b) => Math.abs(b.pct) - Math.abs(a.pct)).slice(0, 4)
+    ? [...tiles]
+        .filter((tile) => tile.pct !== null && Number.isFinite(tile.pct))
+        .sort((a, b) => Math.abs(b.pct!) - Math.abs(a.pct!))
+        .slice(0, 4)
     : null;
 
   return (
@@ -36,7 +140,7 @@ export function Heatmap({ data }: { data?: HeatmapData }) {
       }}
     >
       <div className="text-[13px] tracking-[0.15em] text-cyan-400 font-mono mb-1.5">
-        SWING MAP · 1D
+        SWING MAP · {period}
       </div>
       <div className="bg-black/30 backdrop-blur-sm border border-cyan-500/20 rounded-sm px-2 py-1.5">
         {!movers || movers.length === 0 ? (
@@ -45,7 +149,7 @@ export function Heatmap({ data }: { data?: HeatmapData }) {
           </div>
         ) : (
           movers.map((r, i) => {
-            const down = r.pct < 0;
+            const down = r.pct! < 0;
             return (
               <div
                 key={r.t}
@@ -67,7 +171,7 @@ export function Heatmap({ data }: { data?: HeatmapData }) {
                   }
                 >
                   {down ? '▼' : '▲'}
-                  {Math.abs(r.pct).toFixed(2)}%
+                  {Math.abs(r.pct!).toFixed(2)}%
                 </span>
               </div>
             );
@@ -83,7 +187,7 @@ export function Heatmap({ data }: { data?: HeatmapData }) {
       {/* Overlay. `fixed` inside .jhud resolves against the transformed
           stage (transform creates the containing block), so inset-0 spans
           exactly the 1180x664 design stage regardless of viewport scale. */}
-      {open && tiles && tiles.length > 0 && (
+      {open && (
         <div
           className="fixed inset-0 z-40 flex items-center justify-center bg-black/50 cursor-default"
           onClick={(e) => {
@@ -93,12 +197,12 @@ export function Heatmap({ data }: { data?: HeatmapData }) {
         >
           <div
             className="relative bg-black/80 backdrop-blur-md border border-cyan-500/30 rounded-sm p-2 cursor-default"
-            style={{ width: MAP_W + 16, height: MAP_H + 34 }}
+            style={{ width: MAP_W + 16, height: MAP_H + 86 }}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex justify-between font-mono mb-1">
               <span className="text-[12px] tracking-[0.15em] text-cyan-400">
-                BARELYSWINGTRADE · UNIVERSE · 1D · AREA ∝ MKT CAP
+                BARELYSWINGTRADE · {period} · AREA ∝ CAP / AUM
               </span>
               <span
                 className="text-[12px] text-cyan-400/70 cursor-pointer px-1"
@@ -110,16 +214,76 @@ export function Heatmap({ data }: { data?: HeatmapData }) {
                 ✕
               </span>
             </div>
+            <div className="flex items-center gap-2 mb-1 font-mono">
+              {PERIODS.map((item) => (
+                <button
+                  key={item}
+                  onClick={() => setPeriod(item)}
+                  className={
+                    'px-3 py-1 border text-[11px] ' +
+                    (period === item
+                      ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200'
+                      : 'border-cyan-500/20 text-cyan-400/60')
+                  }
+                >
+                  {item}
+                </button>
+              ))}
+              <span className="ml-auto text-[10px] text-cyan-400/60">
+                {period === 'LIVE'
+                  ? 'ALPACA IEX · INTRADAY'
+                  : loading
+                    ? 'REFRESHING...'
+                    : `COMPLETED SESSION: ${history?.as_of ?? 'N/A'}`}
+              </span>
+            </div>
+
+            {period !== 'LIVE' && historyError && (
+              <div className="text-red-400 font-mono text-[11px]">
+                {history
+                  ? 'REFRESH FAILED — SHOWING CACHED DATA'
+                  : 'HISTORICAL FEED UNAVAILABLE'}
+                {' · '}{historyError}
+              </div>
+            )}
+
             <div
               className="relative"
-              style={{ width: MAP_W, height: MAP_H }}
+              style={{ width: MAP_W, height: MAP_H - 24 }}
             >
-              <SwingTreemap
-                tiles={tiles}
-                width={MAP_W}
-                height={MAP_H}
-              />
+              {tiles?.length ? (
+                <SwingTreemap
+                  tiles={tiles}
+                  width={MAP_W}
+                  height={MAP_H - 24}
+                  period={period}
+                />
+              ) : (
+                <div className="text-cyan-400/50 text-center py-12 font-mono">
+                  {loading ? 'LOADING HISTORY' : 'AWAITING FEED'}
+                </div>
+              )}
             </div>
+
+            {unavailable.length > 0 && (
+              <div className="flex gap-3 font-mono text-[10px] text-amber-300/80">
+                <span>VALUATION UNAVAILABLE:</span>
+                {unavailable.map((tile) => (
+                  <span key={tile.t} title={tile.qualityFlags?.join(', ')}>
+                    {tile.t} {tile.pct === null
+                      ? 'N/A'
+                      : `${tile.pct >= 0 ? '+' : ''}${tile.pct.toFixed(2)}%`}
+                    {tile.enabled === false ? ' [DISABLED]' : ''}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {period !== 'LIVE' && history?.cap_cache_flags?.length ? (
+              <div className="text-amber-300 text-[10px] font-mono">
+                {history.cap_cache_flags.join(' · ')}
+              </div>
+            ) : null}
           </div>
         </div>
       )}

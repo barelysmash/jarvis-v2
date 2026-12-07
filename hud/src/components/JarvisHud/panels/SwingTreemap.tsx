@@ -5,10 +5,13 @@ export interface SwingTile {
   t: string;
   tier: string;
   sector: string;
-  pct: number;
+  pct: number | null;
   cap: number;
   capSrc: string;
   price?: number;
+  enabled?: boolean;
+  historyReady?: boolean;
+  qualityFlags?: string[];
 }
 
 const FINVIZ_SCALE: [number, string][] = [
@@ -31,14 +34,27 @@ function human(n: number): string {
   return `${n.toFixed(1)}Q`;
 }
 
-export function buildTreemap(tiles: SwingTile[]): Data {
+const PERIOD_SCALE: Record<string, number> = {
+  LIVE: 2,
+  '1D': 2,
+  '5D': 5,
+  '1M': 10,
+  '3M': 20,
+  YTD: 30,
+};
+
+export function buildTreemap(
+  tiles: SwingTile[],
+  period = 'LIVE',
+): Data {
+  const scale = PERIOD_SCALE[period] ?? 2;
   const root = 'BarelySwingTrade';
 
   const ids = [root];
   const labels = [root];
   const parents = [''];
   const values = [0];
-  const colors = [0];
+  const colors: Array<number | string> = [0];
   const hovertext = [''];
 
   const seen = new Set<string>([root]);
@@ -58,7 +74,8 @@ export function buildTreemap(tiles: SwingTile[]): Data {
   for (const tile of tiles) {
     if (tile.sector === 'regime_only') continue;
     if (!Number.isFinite(tile.cap) || tile.cap <= 0) continue;
-    if (!Number.isFinite(tile.pct)) continue;
+    const available = tile.pct !== null
+      && Number.isFinite(tile.pct);
 
     const tier = `${root}/${tile.tier}`;
     const sector = `${tier}/${tile.sector}`;
@@ -69,25 +86,34 @@ export function buildTreemap(tiles: SwingTile[]): Data {
     branch(tier, tile.tier, root);
     branch(sector, tile.sector, tier);
 
-    const proxy = tile.capSrc === 'proxy';
-    const pct = `${tile.pct >= 0 ? '+' : ''}${tile.pct.toFixed(2)}%`;
+    const proxy = tile.capSrc === 'proxy'
+      || tile.capSrc.includes('proxy');
+
+    const pct = available
+      ? `${tile.pct! >= 0 ? '+' : ''}${tile.pct!.toFixed(2)}%`
+      : 'N/A';
 
     seen.add(id);
     ids.push(id);
     labels.push(`${tile.t}${proxy ? '*' : ''}<br>${pct}`);
     parents.push(sector);
     values.push(tile.cap);
-    colors.push(tile.pct);
+    colors.push(available ? tile.pct! : '#666666');
 
     const price = Number.isFinite(tile.price)
       ? `<br>price $${tile.price!.toFixed(2)}`
       : '';
 
     hovertext.push(
-      `${tile.t} — ${pct} (1d)` +
+      `${tile.t} — ${pct} (${period})` +
       price +
       `<br>size $${human(tile.cap)}` +
-      (proxy ? ' (dollar-vol proxy)' : '')
+      `<br>source: ${tile.capSrc}` +
+      (tile.enabled === false ? '<br>Trading disabled' : '') +
+      (tile.historyReady === false ? '<br>History warming' : '') +
+      (tile.qualityFlags?.length
+        ? `<br>${tile.qualityFlags.join(', ')}`
+        : '')
     );
   }
 
@@ -102,10 +128,10 @@ export function buildTreemap(tiles: SwingTile[]): Data {
       colors,
       colorscale: FINVIZ_SCALE,
       cmid: 0,
-      cmin: -2,
-      cmax: 2,
+      cmin: -scale,
+      cmax: scale,
       colorbar: {
-        title: { text: '% chg (1d)' },
+        title: { text: `% chg (${period})` },
       },
     },
     hovertext,
@@ -119,10 +145,12 @@ export function SwingTreemap({
   tiles,
   width,
   height,
+  period = 'LIVE',
 }: {
   tiles: SwingTile[];
   width: number;
   height: number;
+  period?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [error, setError] = useState('');
@@ -151,12 +179,12 @@ export function SwingTreemap({
           paper_bgcolor: '#111111',
           plot_bgcolor: '#111111',
           font: { color: '#ffffff' },
-          uirevision: 'swingmap-1d',
+          uirevision: `swingmap-${period}`,
         };
 
         await Plotly.react(
           node,
-          [buildTreemap(tiles)],
+          [buildTreemap(tiles, period)],
           layout,
           {
             displayModeBar: false,
@@ -177,7 +205,7 @@ export function SwingTreemap({
       cancelled = true;
       cleanup?.();
     };
-  }, [tiles, width, height]);
+  }, [tiles, width, height, period]);
 
   return (
     <div className="relative">

@@ -266,6 +266,40 @@ def _validate_muse_review_context(
 
 app = FastAPI(lifespan=lifespan, title="JARVIS API")
 
+@app.get("/api/market/heatmap")
+async def market_heatmap_history():
+    """Proxy completed-session SwingMap data."""
+    import os
+    import httpx
+
+    base = os.environ.get(
+        "BARELYSWING_API",
+        "http://127.0.0.1:8421",
+    ).rstrip("/")
+
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            response = await client.get(base + "/market/heatmap")
+            response.raise_for_status()
+            payload = response.json()
+
+        if (
+            not isinstance(payload, dict)
+            or payload.get("schema_version") != 2
+            or not isinstance(payload.get("symbols"), list)
+        ):
+            raise ValueError("Invalid market heatmap schema")
+
+        return payload
+
+    except (httpx.HTTPError, ValueError, TypeError) as exc:
+        logger.warning("SwingMap historical feed failed: %s", exc)
+        raise HTTPException(
+            status_code=502,
+            detail="Historical market data unavailable",
+        ) from exc
+
+
 # Cockpit (second-screen detail view) + /api/events ingest.
 from server.cockpit import router as cockpit_router  # noqa: E402
 app.include_router(cockpit_router)
