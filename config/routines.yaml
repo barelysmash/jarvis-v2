@@ -64,6 +64,23 @@ routines:
     jitter_seconds: 120
     enabled: true
 
+  routine-audit:
+    description: >
+      Hand-off audit (ADR-0002): report goal routines that went green again
+      with no already_green between, which means the previous patch was never
+      landed and the work was redone. Read-only; findings, not failures.
+    schedule: "Sun 08:00:00"      # after backlog-drain (06:00) and its timeout
+    kind: shell
+    script: scripts/routines/routine_audit.py
+    timeout_minutes: 5
+    jitter_seconds: 60
+    # Probed from rosencrantz 2026-12-06 against real guildenstern state: 2 of
+    # 4 routines reworking, 8 redundant runs, 1,566,026 tokens. Re-probe
+    # without posting to the cockpit:
+    #   ssh ocelia@guildenstern 'cd ~/jarvis && JARVIS_DATA_DIR=~/jarvis-data \
+    #     ~/jarvis-venv/bin/python scripts/routines/routine_audit.py --quiet'
+    enabled: true
+
   jarvis-memory-mypy:
     description: >
       Run-to-green (ADR-0002): make orchestrator/memory pass mypy --strict with
