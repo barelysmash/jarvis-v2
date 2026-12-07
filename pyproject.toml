@@ -152,7 +152,7 @@ disable_error_code = ["import-not-found", "no-untyped-call", "no-untyped-def", "
 
 [[tool.mypy.overrides]]
 module = ["tools.integrations.google_reauth"]
-disable_error_code = ["import-not-found"]
+disable_error_code = ["import-not-found", "import-untyped"]
 
 [[tool.mypy.overrides]]
 module = ["tools.integrations.web_search"]
