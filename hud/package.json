@@ -14,16 +14,18 @@
     "start": "concurrently \"npm run dev\" \"wait-on http://localhost:5173 && npm run electron\""
   },
   "dependencies": {
+    "@react-three/drei": "^9.95.0",
+    "@react-three/fiber": "^8.15.0",
+    "clsx": "^2.1.0",
+    "framer-motion": "^11.0.0",
+    "lucide-react": "^0.383.0",
+    "plotly.js-dist-min": "4.3.1",
     "react": "^18.3.0",
     "react-dom": "^18.3.0",
-    "framer-motion": "^11.0.0",
-    "three": "^0.160.0",
-    "@react-three/fiber": "^8.15.0",
-    "@react-three/drei": "^9.95.0",
-    "lucide-react": "^0.383.0",
-    "clsx": "^2.1.0"
+    "three": "^0.160.0"
   },
   "devDependencies": {
+    "@types/plotly.js": "3.0.15",
     "@types/react": "^18.3.0",
     "@types/react-dom": "^18.3.0",
     "@vitejs/plugin-react": "^4.3.0",
