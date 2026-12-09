@@ -1,6 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import { SwingTreemap } from './SwingTreemap';
 import type { SwingTile } from './SwingTreemap';
+import {
+  parseHistoricalFeed,
+  historicalTiles,
+  integrityLabel,
+} from './historicalFeed';
+import type {
+  HistoricalData,
+  HistoricalPeriod,
+} from './historicalFeed';
 
 interface HeatmapData {
   tiles?: SwingTile[];
@@ -8,32 +17,6 @@ interface HeatmapData {
 
 const PERIODS = ['LIVE', '1D', '5D', '1M', '3M', 'YTD'] as const;
 type Period = typeof PERIODS[number];
-type HistoricalPeriod = Lowercase<Exclude<Period, 'LIVE'>>;
-
-interface HistoricalSymbol {
-  ticker: string;
-  tier: string;
-  sector: string;
-  price: number | null;
-  cap: number | null;
-  cap_source: string;
-  enabled: boolean;
-  history_ready: boolean;
-  returns: Record<HistoricalPeriod, number | null>;
-  quality_flags: string[];
-  cap_quality_flags: string[];
-}
-
-interface HistoricalData {
-  schema_version: number;
-  as_of: string | null;
-  generated_at: string;
-  count: number;
-  coverage: Record<HistoricalPeriod, number>;
-  cap_cache_flags: string[];
-  symbols: HistoricalSymbol[];
-}
-
 const API_BASE = (
   (import.meta as any).env?.VITE_API_BASE || window.location.origin
 ).replace(/\/$/, '');
@@ -43,7 +26,7 @@ const MAP_H = 560;
 
 /** SwingMap (v2.13) — BarelySwingTrade universe % change treemap, sized by
  *  market cap. Collapsed: top movers card in the right column. Click ->
- *  Plotly treemap overlay grouped by tier and sector. Live-data only. */
+ *  Plotly treemap overlay grouped by tier and sector. Separate live and historical feeds. */
 export function Heatmap({ data }: { data?: HeatmapData }) {
   const [open, setOpen] = useState(false);
   const [period, setPeriod] = useState<Period>('LIVE');
@@ -52,72 +35,85 @@ export function Heatmap({ data }: { data?: HeatmapData }) {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    if (!open || period === 'LIVE') return;
+    if (period === 'LIVE') {
+      setHistory(null);
+      setHistoryError('');
+      setLoading(false);
+      return;
+    }
 
-    const controller = new AbortController();
     let active = true;
+    let controller: AbortController | undefined;
+    let timer: number | undefined;
 
     async function loadHistory() {
+      if (!active) return;
+
       setLoading(true);
-      setHistoryError('');
+
+      controller = new AbortController();
+
+      const timeout = window.setTimeout(
+        () => controller?.abort(),
+        15000,
+      );
 
       try {
         const response = await fetch(
           `${API_BASE}/api/market/heatmap`,
-          { signal: controller.signal, cache: 'no-store' },
+          {
+            signal: controller.signal,
+            cache: 'no-store',
+          },
         );
 
         if (!response.ok) {
           throw new Error(`HTTP ${response.status}`);
         }
 
-        const payload: HistoricalData = await response.json();
+        const payload = parseHistoricalFeed(
+          await response.json()
+        );
 
-        if (
-          payload.schema_version !== 2
-          || !Array.isArray(payload.symbols)
-        ) {
-          throw new Error('Invalid historical feed');
+        if (active) {
+          setHistory(payload);
+          setHistoryError('');
         }
-
-        if (active) setHistory(payload);
       } catch (error) {
-        if (active) setHistoryError(String(error));
+        if (active) {
+          setHistory(null);
+          setHistoryError(String(error));
+        }
       } finally {
-        if (active) setLoading(false);
+        window.clearTimeout(timeout);
+
+        if (active) {
+          setLoading(false);
+          timer = window.setTimeout(loadHistory, 60000);
+        }
       }
     }
 
     void loadHistory();
-    const timer = window.setInterval(loadHistory, 60000);
 
     return () => {
       active = false;
-      controller.abort();
-      window.clearInterval(timer);
+      controller?.abort();
+
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+      }
     };
-  }, [open, period === 'LIVE']);
+  }, [period === 'LIVE']);
 
   const tiles = useMemo(() => {
     if (period === 'LIVE') return data?.tiles;
+    if (!history) return undefined;
 
-    const key = period.toLowerCase() as HistoricalPeriod;
-
-    return history?.symbols.map((row): SwingTile => ({
-      t: row.ticker,
-      tier: row.tier,
-      sector: row.sector,
-      pct: row.returns[key],
-      cap: row.cap ?? 0,
-      capSrc: row.cap_source,
-      price: row.price ?? undefined,
-      enabled: row.enabled,
-      historyReady: row.history_ready,
-      qualityFlags: [
-        ...row.quality_flags,
-        ...row.cap_quality_flags,
-      ],
-    }));
+    return historicalTiles(
+      history,
+      period.toLowerCase() as HistoricalPeriod,
+    );
   }, [period, data?.tiles, history]);
 
   const unavailable = (tiles ?? []).filter(
@@ -145,7 +141,9 @@ export function Heatmap({ data }: { data?: HeatmapData }) {
       <div className="bg-black/30 backdrop-blur-sm border border-cyan-500/20 rounded-sm px-2 py-1.5">
         {!movers || movers.length === 0 ? (
           <div className="text-[12px] text-cyan-400/50 tracking-[0.1em] py-3 text-center font-mono">
-            AWAITING FEED
+            {period !== 'LIVE' && historyError
+              ? 'HISTORICAL FEED UNAVAILABLE'
+              : 'AWAITING FEED'}
           </div>
         ) : (
           movers.map((r, i) => {
@@ -234,15 +232,15 @@ export function Heatmap({ data }: { data?: HeatmapData }) {
                   ? 'ALPACA IEX · INTRADAY'
                   : loading
                     ? 'REFRESHING...'
-                    : `COMPLETED SESSION: ${history?.as_of ?? 'N/A'}`}
+                    : history
+                      ? `${history.as_of ?? 'N/A'} · ${integrityLabel(history)}`
+                      : 'HISTORICAL FEED UNAVAILABLE'}
               </span>
             </div>
 
             {period !== 'LIVE' && historyError && (
               <div className="text-red-400 font-mono text-[11px]">
-                {history
-                  ? 'REFRESH FAILED — SHOWING CACHED DATA'
-                  : 'HISTORICAL FEED UNAVAILABLE'}
+                HISTORICAL FEED UNAVAILABLE
                 {' · '}{historyError}
               </div>
             )}
