@@ -29,6 +29,12 @@ What comes out:
 Findings are not failures: the audit exits 0 with rework in its report. It
 exits 1 only when it could not do its job — no routine state to read.
 
+A state directory outlives the entry that created it. Deleting a backlog
+entry once it is landed (ADR-0003) leaves its runs and its last ``green``
+behind, which reads as an unlanded hand-off forever. So the audit also asks
+the repo which routines it still declares, and reports the rest as retired
+rather than pending.
+
 Read-only. It opens ``runs/*/result.json`` and lists ``propagation/*.patch``
 under each routine's state directory, and writes nothing. Patch files are
 never pruned, so their count is reported as context and is not itself a
@@ -50,7 +56,12 @@ sys.path.insert(
 )
 
 from orchestrator import event_log
-from orchestrator.routines import routines_root
+from orchestrator.routines import (
+    RoutineConfigError,
+    load_backlog,
+    load_routines,
+    routines_root,
+)
 
 ROUTINE: Final[str] = "routine-audit"
 
@@ -99,16 +110,21 @@ class RoutineAudit:
     rework_tokens: int = 0
     patches: int = 0
     newest_patch: str = ""
+    retired: bool = False
     error: str = ""
 
     @property
     def has_rework(self) -> bool:
-        return self.rework_runs > 0
+        """Retired routines never count: nothing will re-run them, so their
+        last hand-off is history rather than work waiting to be landed."""
+        return self.rework_runs > 0 and not self.retired
 
     @property
     def score(self) -> str:
         if self.error:
             return "ERR"
+        if self.retired:
+            return "retired"
         if self.has_rework:
             return f"{self.rework_runs} rework"
         if self.handoffs_since_landing:
@@ -172,6 +188,24 @@ def _int(value: object) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
+def declared_routines() -> frozenset[str] | None:
+    """Every routine name the repo still declares, or None if it cannot tell.
+
+    None is not the empty set. Run from the wrong directory, or against a
+    malformed config, the audit must not conclude that every routine was
+    retired — so a failure to read either file disables the check rather than
+    inverting it. Both files are needed: with only the registry, every
+    ``backlog-*`` directory would look orphaned.
+    """
+
+    try:
+        names = set(load_routines())
+        names |= {entry.routine_name for entry in load_backlog()}
+    except (RoutineConfigError, OSError):
+        return None
+    return frozenset(names)
+
+
 def count_patches(routine_dir: Path) -> tuple[int, str]:
     """``(count, newest stamp)`` of prepared patches. Context, not evidence —
     nothing prunes ``propagation/`` after a patch lands."""
@@ -183,7 +217,12 @@ def count_patches(routine_dir: Path) -> tuple[int, str]:
 # ─── Analysis ────────────────────────────────────────────────
 
 
-def analyse(name: str, runs: list[RunRecord], patches: tuple[int, str]) -> RoutineAudit:
+def analyse(
+    name: str,
+    runs: list[RunRecord],
+    patches: tuple[int, str],
+    declared: frozenset[str] | None = None,
+) -> RoutineAudit:
     """Count hand-offs produced since the last proven landing.
 
     The first ``green`` after a landing is work being done. Every one after
@@ -193,6 +232,7 @@ def analyse(name: str, runs: list[RunRecord], patches: tuple[int, str]) -> Routi
 
     audit = RoutineAudit(name=name, runs=len(runs))
     audit.patches, audit.newest_patch = patches
+    audit.retired = declared is not None and name not in declared
     if not runs:
         audit.error = "no readable runs"
         return audit
@@ -267,6 +307,10 @@ def print_audit(audit: RoutineAudit) -> None:
         print(f"{head}  ERROR {audit.error}")
         return
     print(f"{head}  {' '.join(audit.tail)}")
+    if audit.retired:
+        print("    no routine or backlog entry declares this; state can be moved")
+        print(f"    to routines-retired/{audit.name}")
+        return
     if audit.has_rework:
         landed = audit.landed_at or "never landed"
         print(
@@ -284,15 +328,19 @@ def print_audit(audit: RoutineAudit) -> None:
 def one_liner(audits: list[RoutineAudit]) -> str:
     if not audits:
         return "no goal routines found"
-    flagged = [a for a in audits if a.has_rework]
-    pending = [a for a in audits if not a.has_rework and a.handoffs_since_landing]
-    tail = f" · {len(pending)} pending" if pending else ""
+    live = [a for a in audits if not a.retired]
+    retired = len(audits) - len(live)
+    tail = f" · {retired} retired" if retired else ""
+    flagged = [a for a in live if a.has_rework]
+    pending = [a for a in live if not a.has_rework and a.handoffs_since_landing]
+    if pending:
+        tail = f" · {len(pending)} pending{tail}"
     if not flagged:
-        return f"{len(audits)} goal routine(s) · no rework{tail}"
+        return f"{len(live)} goal routine(s) · no rework{tail}"
     parts = [f"{a.name} {a.rework_runs}x" for a in flagged]
     tokens = sum(a.rework_tokens for a in flagged)
     return (
-        f"{len(flagged)}/{len(audits)} routine(s) reworking: "
+        f"{len(flagged)}/{len(live)} routine(s) reworking: "
         + ", ".join(parts)
         + f" · {tokens:,} tokens{tail}"
     )
@@ -301,11 +349,14 @@ def one_liner(audits: list[RoutineAudit]) -> str:
 # ─── Main ────────────────────────────────────────────────────
 
 
-def audit_all(root: Path) -> list[RoutineAudit]:
+def audit_all(root: Path, *, cross_reference: bool = True) -> list[RoutineAudit]:
+    declared = declared_routines() if cross_reference else None
     audits: list[RoutineAudit] = []
     for routine_dir in discover(root):
         runs = load_runs(routine_dir)
-        audits.append(analyse(routine_dir.name, runs, count_patches(routine_dir)))
+        audits.append(
+            analyse(routine_dir.name, runs, count_patches(routine_dir), declared)
+        )
     return audits
 
 
@@ -323,11 +374,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--quiet", action="store_true", help="Do not emit cockpit events."
     )
+    parser.add_argument(
+        "--no-cross-reference",
+        action="store_true",
+        help="Do not read the registry or backlog; judge every state dir as live.",
+    )
     args = parser.parse_args(argv)
 
     root = args.root or routines_root()
     try:
-        audits = audit_all(root)
+        audits = audit_all(root, cross_reference=not args.no_cross_reference)
     except AuditError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         print(f"audit aborted: {exc}"[:400])

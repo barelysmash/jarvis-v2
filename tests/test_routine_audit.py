@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -48,6 +49,24 @@ def write_patch(routine_dir: Path, name: str) -> None:
 @pytest.fixture
 def root(tmp_path: Path) -> Path:
     return tmp_path / "routines"
+
+
+@pytest.fixture(autouse=True)
+def no_repo_config(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Default every test to the "cannot tell" path.
+
+    The audit cross-references real state against config/routines.yaml and
+    config/backlog.yaml. Left alone, a test's made-up routine name would be
+    judged retired, and a test that borrowed a real name would pass only for
+    as long as that name stays in the registry. Both are accidents waiting to
+    happen, so the loaders are unreadable unless a test calls declare().
+    """
+
+    def unreadable() -> object:
+        raise routine_audit.RoutineConfigError("not available in tests")
+
+    monkeypatch.setattr(routine_audit, "load_routines", unreadable)
+    monkeypatch.setattr(routine_audit, "load_backlog", unreadable)
 
 
 # ─── Discovery ───────────────────────────────────────────────
@@ -251,3 +270,149 @@ def test_missing_root_exits_one(
 ) -> None:
     assert routine_audit.main(["--root", str(tmp_path / "nope"), "--quiet"]) == 1
     assert "audit aborted" in capsys.readouterr().out
+
+
+# ─── Retired routines ────────────────────────────────────────
+
+
+def declare(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    routines: list[str] | None = None,
+    backlog: list[str] | None = None,
+) -> None:
+    """Make the repo declare exactly these routine and backlog names."""
+
+    monkeypatch.setattr(
+        routine_audit, "load_routines", lambda: dict.fromkeys(routines or [])
+    )
+    monkeypatch.setattr(
+        routine_audit,
+        "load_backlog",
+        lambda: [SimpleNamespace(routine_name=f"backlog-{n}") for n in (backlog or [])],
+    )
+
+
+def test_a_state_dir_nothing_declares_is_retired(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The server-api shape: landed by hand, entry deleted, state left behind."""
+
+    routine = root / "backlog-server-api-mypy"
+    write_run(routine, "20261101T120003Z", "stalled")
+    write_run(routine, "20261103T194928Z", "green", input_tokens=80_000)
+    declare(monkeypatch, routines=["conformance-sweep"], backlog=["dotenv-shim-mypy"])
+
+    audit = routine_audit.audit_all(root)[0]
+    assert audit.retired
+    assert audit.score == "retired"
+    assert not audit.has_rework
+
+
+def test_a_declared_routine_is_not_retired(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    routine = root / "jarvis-brain-mypy"
+    write_run(routine, "20261128T130103Z", "green")
+    write_run(routine, "20261205T130103Z", "green")
+    declare(monkeypatch, routines=["jarvis-brain-mypy"])
+
+    audit = routine_audit.audit_all(root)[0]
+    assert not audit.retired
+    assert audit.has_rework
+
+
+def test_a_backlog_entry_is_matched_by_its_routine_name(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """backlog.yaml says 'dotenv-shim-mypy'; the state dir is 'backlog-…'."""
+
+    routine = root / "backlog-dotenv-shim-mypy"
+    write_run(routine, "20261206T120103Z", "green")
+    declare(monkeypatch, backlog=["dotenv-shim-mypy"])
+
+    assert not routine_audit.audit_all(root)[0].retired
+
+
+def test_unreadable_config_retires_nobody(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Run from the wrong directory, the audit must not call everything retired."""
+
+    routine = root / "whatever"
+    write_run(routine, "20261206T120103Z", "green")
+
+    def boom() -> dict[str, object]:
+        raise routine_audit.RoutineConfigError("registry not found")
+
+    monkeypatch.setattr(routine_audit, "load_routines", boom)
+    monkeypatch.setattr(routine_audit, "load_backlog", lambda: [])
+
+    assert routine_audit.declared_routines() is None
+    assert not routine_audit.audit_all(root)[0].retired
+
+
+def test_a_missing_backlog_alone_retires_nobody(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Registry readable, backlog not: every backlog-* dir would look orphaned."""
+
+    routine = root / "backlog-dotenv-shim-mypy"
+    write_run(routine, "20261206T120103Z", "green")
+
+    def boom() -> list[object]:
+        raise routine_audit.RoutineConfigError("backlog not found")
+
+    monkeypatch.setattr(routine_audit, "load_routines", lambda: {"sweep": None})
+    monkeypatch.setattr(routine_audit, "load_backlog", boom)
+
+    assert not routine_audit.audit_all(root)[0].retired
+
+
+def test_retired_routines_emit_nothing(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    routine = root / "gone"
+    write_run(routine, "20261101T000000Z", "green")
+    write_run(routine, "20261102T000000Z", "green")
+    declare(monkeypatch, routines=["still-here"])
+
+    seen: list[object] = []
+    monkeypatch.setattr(
+        routine_audit.event_log, "emit", lambda source, kind, payload: seen.append(1)
+    )
+    for audit in routine_audit.audit_all(root):
+        routine_audit.emit_finding(audit)
+
+    assert seen == []
+
+
+def test_no_cross_reference_judges_everything_live(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    routine = root / "gone"
+    write_run(routine, "20261101T000000Z", "green")
+    write_run(routine, "20261102T000000Z", "green")
+    declare(monkeypatch, routines=["still-here"])
+
+    audit = routine_audit.audit_all(root, cross_reference=False)[0]
+    assert not audit.retired
+    assert audit.has_rework
+
+
+def test_summary_counts_retired_separately(
+    root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    live = root / "live-one"
+    write_run(live, "20261101T000000Z", "green", input_tokens=5)
+    write_run(live, "20261102T000000Z", "green", input_tokens=5)
+    gone = root / "gone"
+    write_run(gone, "20261101T000000Z", "green")
+    declare(monkeypatch, routines=["live-one"])
+
+    assert routine_audit.main(["--root", str(root), "--quiet"]) == 0
+    out = capsys.readouterr().out
+    last = out.strip().splitlines()[-1]
+    assert "1/1 routine(s) reworking" in last
+    assert "1 retired" in last
+    assert "state can be moved" in out
