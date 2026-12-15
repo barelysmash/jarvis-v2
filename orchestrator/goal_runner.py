@@ -392,11 +392,41 @@ def ensure_checkout(
                     f"{clip(result.output, 800)}"
                 )
         marker.write_text(wanted + "\n")
-    # The marker is untracked and must never ride along in a commit.
-    exclude = path / ".git" / "info" / "exclude"
-    if exclude.is_file() and ".goal-setup" not in exclude.read_text():
-        exclude.write_text(exclude.read_text().rstrip("\n") + "\n.goal-setup\n")
+    # Runner scratch is untracked and must never ride along in a commit.
+    _ensure_excluded(path / ".git" / "info" / "exclude", RUNNER_SCRATCH)
     return path, base
+
+
+RUNNER_SCRATCH = (".goal-setup", ".ci-venv/", ".mypy_cache_ci/")
+"""Paths the runner creates in the checkout that git must never see.
+
+``.goal-setup`` records which setup list was last run here. ``.ci-venv`` is
+the dev-deps-only interpreter a condition points mypy at, and
+``.mypy_cache_ci`` is that clause's own cache, kept apart so the two mypy
+invocations do not invalidate each other on every iteration. Excluded rather
+than gitignored because all three are the runner's, not the repo's; once
+excluded each survives ``git clean -fd`` and is built at most once per
+checkout.
+"""
+
+
+def _ensure_excluded(exclude: Path, entries: tuple[str, ...]) -> None:
+    """Add every missing entry to ``.git/info/exclude``.
+
+    Checked per entry, not per file. An existing checkout already carries
+    ``.goal-setup``, so gating the whole write on that one name would never
+    add anything new — and the missing entry would then be staged by the
+    ``git add -A`` that computes the patch.
+    """
+    if not exclude.is_file():
+        return
+    text = exclude.read_text()
+    present = {line.strip() for line in text.splitlines()}
+    missing = [entry for entry in entries if entry not in present]
+    if not missing:
+        return
+    added = "".join(f"{entry}\n" for entry in missing)
+    exclude.write_text(text.rstrip("\n") + "\n" + added)
 
 
 # ─── Sandbox: what the proposer can touch ────────────────────
