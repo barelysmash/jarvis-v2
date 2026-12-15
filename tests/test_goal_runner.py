@@ -584,3 +584,47 @@ class GoalCheckTests(unittest.TestCase):
             goal_check.split_commands(["--", "a", "b", "--", "c"]), [["a", "b"], ["c"]]
         )
         self.assertEqual(goal_check.split_commands(["a"]), [["a"]])
+
+
+class EnsureExcludedTests(unittest.TestCase):
+    """`.git/info/exclude` must gain every scratch entry, not just the first."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.exclude = Path(self.tmp.name) / "exclude"
+
+    def entries(self) -> list[str]:
+        return [
+            line.strip()
+            for line in self.exclude.read_text().splitlines()
+            if line.strip() and not line.startswith("#")
+        ]
+
+    def test_adds_every_entry_to_a_fresh_file(self) -> None:
+        self.exclude.write_text("# git ls-files --others\n")
+        goal_runner._ensure_excluded(self.exclude, goal_runner.RUNNER_SCRATCH)
+        self.assertEqual(self.entries(), list(goal_runner.RUNNER_SCRATCH))
+
+    def test_adds_the_rest_when_one_is_already_present(self) -> None:
+        """The regression: a reused checkout already carries .goal-setup."""
+        self.exclude.write_text("# header\n.goal-setup\n")
+        goal_runner._ensure_excluded(self.exclude, goal_runner.RUNNER_SCRATCH)
+        self.assertEqual(self.entries(), list(goal_runner.RUNNER_SCRATCH))
+
+    def test_is_idempotent(self) -> None:
+        self.exclude.write_text("# header\n")
+        for _ in range(3):
+            goal_runner._ensure_excluded(self.exclude, goal_runner.RUNNER_SCRATCH)
+        self.assertEqual(self.entries(), list(goal_runner.RUNNER_SCRATCH))
+
+    def test_preserves_unrelated_entries(self) -> None:
+        self.exclude.write_text("# header\nnotes.local.md\n")
+        goal_runner._ensure_excluded(self.exclude, goal_runner.RUNNER_SCRATCH)
+        self.assertEqual(
+            self.entries(), ["notes.local.md", *goal_runner.RUNNER_SCRATCH]
+        )
+
+    def test_missing_file_is_a_no_op(self) -> None:
+        goal_runner._ensure_excluded(self.exclude, goal_runner.RUNNER_SCRATCH)
+        self.assertFalse(self.exclude.exists())
