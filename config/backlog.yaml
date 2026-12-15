@@ -34,13 +34,34 @@ backlog:
     setup:
       - python -m pip install --quiet --upgrade pip
       - python -m pip install --quiet -r requirements-dev.txt -r requirements.txt
+      # A second interpreter holding requirements-dev.txt only — exactly what
+      # CI's mypy stage sees. The condition points mypy's import resolution
+      # at it. Excluded from git by RUNNER_SCRATCH in goal_runner.py, and
+      # rebuilt automatically whenever this setup list changes.
+      - python -m venv .ci-venv
+      - .ci-venv/bin/python -m pip install --quiet --upgrade pip
+      - .ci-venv/bin/python -m pip install --quiet -r requirements-dev.txt
+    # --follow-imports=silent means a module this patch *creates* is never
+    # checked by the clause that declares it green. That is precisely how the
+    # first dotenv shim passed here and failed CI in 18 seconds, five weeks
+    # running. The second clause runs CI's own line, so the gap closes.
     condition: >-
-      python -m mypy --strict --follow-imports=silent
+      python scripts/goal_check.py
+      -- python -m mypy --strict --follow-imports=silent
       main.py scripts/run_sleep_cycle.py scripts/run_voice.py scripts/trigger_briefing.py
+      -- python -m mypy --cache-dir .mypy_cache_ci
+      --python-executable .ci-venv/bin/python
+      orchestrator server tools voice workflows scripts main.py
+      voice-client/voice_client.py patch_hud_v216.py
     commands:
       mypy: >-
         python -m mypy --strict --follow-imports=silent
         main.py scripts/run_sleep_cycle.py scripts/run_voice.py scripts/trigger_briefing.py
+      mypy-ci: >-
+        python -m mypy --cache-dir .mypy_cache_ci
+        --python-executable .ci-venv/bin/python
+        orchestrator server tools voice workflows scripts main.py
+        voice-client/voice_client.py patch_hud_v216.py
       tests: python -m pytest -q tests
     paths:
       - main.py
