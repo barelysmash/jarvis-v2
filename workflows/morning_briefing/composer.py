@@ -71,9 +71,9 @@ class BriefingComposer:
     ) -> str:
         from datetime import datetime
         now = datetime.now()
-        date_str = now.strftime("%A, %B %-d, %Y at %-I:%M %p")
-        # On Windows %-d/%-I aren't supported; fall back if needed
-        # (this code runs on the briefing target, which is Linux, so we're fine)
+        # No %-d / %-I: glibc extensions that raise on Windows' strftime.
+        clock = now.strftime("%I:%M %p").lstrip("0")
+        date_str = f"{now:%A, %B} {now.day}, {now.year} at {clock}"
 
         sections = [f"CURRENT TIME: {date_str}"]
 
