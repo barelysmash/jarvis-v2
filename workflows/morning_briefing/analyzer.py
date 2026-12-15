@@ -38,9 +38,12 @@ def atlas_alerts(atlas: object, stale_days: int | None = None) -> list[str]:
     if days <= limit:
         return []
     try:
-        spoken = date.fromisoformat(str(last)).strftime("%A, %B %-d")
+        day = date.fromisoformat(str(last))
     except ValueError:
         spoken = str(last)
+    else:
+        # No %-d: a glibc extension that raises on Windows' strftime.
+        spoken = f"{day:%A, %B} {day.day}"
     return [
         f"Atlas alert: no nightly report has reached the ledger since {spoken}. "
         f"That is {days} days. The report feed may have stopped."
